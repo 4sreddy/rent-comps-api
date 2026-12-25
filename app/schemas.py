@@ -73,3 +73,19 @@ class RankingPage(BaseModel):
     limit: int
     offset: int
     items: list[RankedMetro]
+
+
+class ComparedMetro(BaseModel):
+    metro: MetroOut
+    rent: float | None
+    rent_yoy_pct: float | None
+    rent_change_5y_pct: float | None
+    jobs_yoy_pct: float | None
+    naive_forecast_pct: float
+    boosting_forecast_pct: float
+
+
+class Comparison(BaseModel):
+    as_of: date
+    forecast_for: date
+    items: list[ComparedMetro]

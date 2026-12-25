@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.models import Forecast, Metro, RentHistory
 from app.schemas import (
+    Comparison,
     ForecastModel,
     ForecastOut,
     Label,
@@ -168,4 +169,73 @@ def rankings(
             }
             for row in rows
         ],
+    }
+
+
+@app.get("/v1/compare", response_model=Comparison)
+def compare(
+    session: Annotated[Session, Depends(get_session)],
+    metros: Annotated[
+        str, Query(description="2 to 5 CBSA codes, separated by commas: 12420,19100")
+    ],
+):
+    """Compare metros side by side, in the order you list them."""
+    codes = [code.strip() for code in metros.split(",") if code.strip()]
+    codes = list(dict.fromkeys(codes))
+    if not 2 <= len(codes) <= 5:
+        raise HTTPException(status_code=422, detail="Give 2 to 5 different metro codes")
+
+    latest_month = session.scalar(select(func.max(Forecast.as_of)))
+    if latest_month is None:
+        raise HTTPException(status_code=404, detail="No forecasts loaded")
+
+    forecasts = {
+        row.cbsa_code: row
+        for row in session.scalars(
+            select(Forecast).where(
+                Forecast.cbsa_code.in_(codes), Forecast.as_of == latest_month
+            )
+        )
+    }
+    missing = [code for code in codes if code not in forecasts]
+    if missing:
+        raise HTTPException(
+            status_code=404, detail=f"No metro with code {', '.join(missing)}"
+        )
+
+    five_years_ago = latest_month.replace(year=latest_month.year - 5)
+    history = {
+        (row.cbsa_code, row.month): row
+        for row in session.scalars(
+            select(RentHistory).where(
+                RentHistory.cbsa_code.in_(codes),
+                RentHistory.month.in_([latest_month, five_years_ago]),
+            )
+        )
+    }
+
+    items = []
+    for code in codes:
+        now = history.get((code, latest_month))
+        before = history.get((code, five_years_ago))
+        change = None
+        if now and before and now.rent and before.rent:
+            change = round((now.rent / before.rent - 1) * 100, 2)
+
+        items.append(
+            {
+                "metro": forecasts[code].metro,
+                "rent": now.rent if now else None,
+                "rent_yoy_pct": now.rent_yoy_pct if now else None,
+                "rent_change_5y_pct": change,
+                "jobs_yoy_pct": now.jobs_yoy_pct if now else None,
+                "naive_forecast_pct": forecasts[code].naive_forecast_pct,
+                "boosting_forecast_pct": forecasts[code].boosting_forecast_pct,
+            }
+        )
+
+    return {
+        "as_of": latest_month,
+        "forecast_for": forecasts[codes[0]].forecast_for,
+        "items": items,
     }
