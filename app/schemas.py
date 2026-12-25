@@ -1,4 +1,5 @@
 from datetime import date
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
@@ -32,3 +33,43 @@ class RentTrend(BaseModel):
     limit: int
     offset: int
     items: list[RentMonth]
+
+
+class ForecastModel(StrEnum):
+    naive = "naive"
+    boosting = "boosting"
+
+
+class Label(StrEnum):
+    overweight = "overweight"
+    neutral = "neutral"
+    underweight = "underweight"
+
+
+class ForecastOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    metro: MetroOut
+    as_of: date
+    forecast_for: date
+    naive_forecast_pct: float
+    naive_label: Label
+    boosting_forecast_pct: float
+    boosting_label: Label
+
+
+class RankedMetro(BaseModel):
+    rank: int
+    metro: MetroOut
+    forecast_pct: float
+    label: Label
+
+
+class RankingPage(BaseModel):
+    model: ForecastModel
+    as_of: date
+    forecast_for: date
+    total: int
+    limit: int
+    offset: int
+    items: list[RankedMetro]
