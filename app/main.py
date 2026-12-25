@@ -1,12 +1,13 @@
+from datetime import date
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from app.models import Metro
-from app.schemas import MetroPage
+from app.models import Metro, RentHistory
+from app.schemas import MetroPage, RentTrend
 
 app = FastAPI(
     title="Rent Comps API",
@@ -42,3 +43,38 @@ def list_metros(
     ).all()
 
     return {"total": total, "limit": limit, "offset": offset, "items": metros}
+
+
+@app.get("/v1/metros/{cbsa_code}/rent-trend", response_model=RentTrend)
+def rent_trend(
+    cbsa_code: str,
+    session: Annotated[Session, Depends(get_session)],
+    start: date = date(2015, 1, 1),
+    end: date | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    metro = session.get(Metro, cbsa_code)
+    if metro is None:
+        raise HTTPException(status_code=404, detail=f"No metro with code {cbsa_code}")
+    if end and end < start:
+        raise HTTPException(status_code=422, detail="end must be on or after start")
+
+    query = select(RentHistory).where(
+        RentHistory.cbsa_code == cbsa_code, RentHistory.month >= start
+    )
+    if end:
+        query = query.where(RentHistory.month <= end)
+
+    total = session.scalar(select(func.count()).select_from(query.subquery()))
+    months = session.scalars(
+        query.order_by(RentHistory.month).limit(limit).offset(offset)
+    ).all()
+
+    return {
+        "metro": metro,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "items": months,
+    }
